@@ -1,0 +1,8 @@
+{
+  "baseline_version": 1,
+  "protected_directory": "backup_system",
+  "note": "Stored outside backup_system/ to detect tampering by JARVIS or self-repair. Note: this is defense-in-depth, NOT an OS security boundary against processes running as the same Windows/OS user.",
+  "files": {
+    "backup.py": "5e1749e4b44eb8cfa264cd6b21792058166f378c6125459a8bc30caef0a58edc"
+  }
+}

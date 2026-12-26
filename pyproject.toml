@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jarvis-assistant"
+version = "1.0.0"
+description = "J.A.R.V.I.S. — Python CLI & Voice AI Assistant powered by Gemini API with offline local fallback and built-in automation tools"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "google-genai>=3.8.0",
+    "rich>=13.7.0",
+    "python-dotenv>=1.0.0",
+    "ddgs>=9.0.0",
+    "duckduckgo-search>=8.0.0",
+    "requests>=2.31.0",
+]
+
+[project.optional-dependencies]
+voice = [
+    "pyttsx3>=2.90",
+    "SpeechRecognition>=3.10.0",
+]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+jarvis = "jarvis.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
