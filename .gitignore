@@ -9,3 +9,4 @@ __pycache__/
 src/jarvis/jarvis_memory.db
 src/jarvis/jarvis_errors.log
 src/jarvis/backups/
+reports/

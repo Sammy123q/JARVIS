@@ -2640,9 +2640,9 @@ def test_s1_item5_post_apply_protected_tests_failure_auto_restores_pre_fix_backu
 
     good_source = "def sample_ok() -> str:\n    return 'known_good'\n"
     candidate_source = "def sample_ok() -> str:\n    return 'bad_after_apply'\n"
-    target_brain.write_text(good_source, encoding="utf-8")
-    backup_file.write_text(good_source, encoding="utf-8")
-    test_copy.write_text(candidate_source, encoding="utf-8")
+    target_brain.write_bytes(good_source.encode("utf-8"))
+    backup_file.write_bytes(good_source.encode("utf-8"))
+    test_copy.write_bytes(candidate_source.encode("utf-8"))
     cand_sha = brain_module._compute_sha256_text(candidate_source)
 
     with pytest.raises(RuntimeError, match="restored backup"):
