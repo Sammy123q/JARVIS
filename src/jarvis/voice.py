@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
+
+
+_PS_SPEAK = (
+    "Add-Type -AssemblyName System.Speech; "
+    "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+    "$s.Speak([Console]::In.ReadToEnd())"
+)
 
 
 @dataclass(slots=True)
@@ -42,6 +50,13 @@ class VoiceEngine:
                 if shutil.which(cmd):
                     tts_backend = cmd
                     break
+            else:
+                # Windows ships System.Speech, reachable through PowerShell (no extra install).
+                if sys.platform == "win32":
+                    for cmd in ("powershell", "pwsh"):
+                        if shutil.which(cmd):
+                            tts_backend = cmd
+                            break
 
         try:
             import speech_recognition  # noqa: F401
@@ -75,9 +90,21 @@ class VoiceEngine:
                 self._engine.runAndWait()
                 return True
 
+            if backend in {"powershell", "pwsh"}:
+                # Text goes via stdin so it is never parsed as code or command options.
+                result = subprocess.run(
+                    [backend, "-NoProfile", "-NonInteractive", "-Command", _PS_SPEAK],
+                    input=spoken,
+                    text=True,
+                    capture_output=True,
+                    timeout=60,
+                )
+                return result.returncode == 0
+
             if backend in {"say", "espeak-ng", "espeak"}:
+                # "--" stops text starting with "-" from being parsed as an option.
                 subprocess.run(
-                    [backend, spoken],
+                    [backend, "--", spoken],
                     check=False,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,

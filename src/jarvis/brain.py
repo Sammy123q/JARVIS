@@ -43,7 +43,8 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Iterator
+from typing import Any
+from collections.abc import Callable, Iterator
 
 # ---------------------------------------------------------------------------
 # 1. Model lists, call caps, retry limits, and memory limits (easy to edit)
@@ -1332,8 +1333,10 @@ def _quarantine_and_delete_row(
             quarantine_id,
             int(orig_id),
             str(ts_text),
-            safe_q,
-            safe_a,
+            # Private SQLite table keeps the EXACT originals so restore is faithful;
+            # on-disk archive, exports and audit logs only ever receive redacted text.
+            str(q_text),
+            str(a_text),
             mem_type,
             json.dumps(relationships, sort_keys=True),
             q_time_iso,
@@ -2357,10 +2360,49 @@ def cleanup_purge_quarantined(
             return {"ok": False, "status": f"step2_{st2}", "message": msg}
         conf_label = "confirmed_yes_DELETE"
 
+    # Remove the disk archive FIRST (after explicit fresh approval). Only a verified
+    # removal may be followed by marking the row final_removed.
+    try:
+        backup_root = _resolve_quarantine_backup_root(backup_dir)
+        arch_path = _backupcheck_within_root(
+            backup_root / Path(*arch_rel.split("/")),
+            backup_root / "deleted_30_days",
+            label="quarantine archive",
+        )
+        sha_file = arch_path.with_suffix(".sha256")
+        arch_path.unlink(missing_ok=True)
+        sha_file.unlink(missing_ok=True)
+        if arch_path.exists() or sha_file.exists():
+            raise OSError("archive file still present after unlink")
+    except Exception as exc:
+        err_detail = f"{type(exc).__name__}: {exc}"
+        with _connect_memory(db_path) as conn:
+            _log_deletion_audit(
+                conn,
+                item_id=f"quarantine:{qid}",
+                action="FINAL_REMOVAL",
+                confirmation_status="archive_removal_failed",
+                details=err_detail,
+                now_utc=now,
+            )
+        msg = (
+            f"Final removal FAILED for '{qid}': could not remove the archive file ({redact(err_detail)}). "
+            "The item was NOT marked final_removed and remains restorable; fix the problem and retry."
+        )
+        if announce:
+            print(msg)
+        return {"ok": False, "status": "archive_removal_failed", "message": msg}
+
     with _connect_memory(db_path) as conn:
-        conn.execute(
-            "UPDATE memory_quarantine SET status = 'final_removed' WHERE quarantine_id = ?",
+        # The private row held exact originals for restore; once finalized keep only redacted text.
+        txt = conn.execute(
+            "SELECT question, answer FROM memory_quarantine WHERE quarantine_id = ?",
             (qid,),
+        ).fetchone()
+        conn.execute(
+            "UPDATE memory_quarantine SET status = 'final_removed', question = ?, answer = ? "
+            "WHERE quarantine_id = ?",
+            (redact(txt[0]) if txt else "", redact(txt[1]) if txt else "", qid),
         )
         _log_deletion_audit(
             conn,
@@ -2370,19 +2412,6 @@ def cleanup_purge_quarantined(
             details=f"original_id={orig_id} type={mem_type}",
             now_utc=now,
         )
-
-    # Remove disk archive file ONLY after explicit fresh approval
-    try:
-        backup_root = _resolve_quarantine_backup_root(backup_dir)
-        arch_path = _backupcheck_within_root(
-            backup_root / Path(*arch_rel.split("/")),
-            backup_root / "deleted_30_days",
-            label="quarantine archive",
-        )
-        arch_path.unlink(missing_ok=True)
-        arch_path.with_suffix(".sha256").unlink(missing_ok=True)
-    except Exception:
-        pass
 
     msg = f"Final removal completed for quarantined item '{qid}'. {FORENSIC_ERASURE_NOTE}"
     if announce:
@@ -2533,11 +2562,21 @@ def restore_quarantined_item(
 
     orig_id = int(archived["original_id"])
     ts_text = str(archived["time"])
-    q_text = str(archived["question"])
-    a_text = str(archived["answer"])
     mem_type = str(archived["memory_type"])
 
     with _connect_memory(db_path) as conn:
+        # Restore the exact original text from the private SQLite row; the on-disk
+        # archive is redacted and is used only for integrity/metadata validation.
+        text_row = conn.execute(
+            "SELECT question, answer FROM memory_quarantine WHERE quarantine_id = ?",
+            (qid,),
+        ).fetchone()
+        if text_row is None:
+            msg = f"Restore aborted: quarantine row '{qid}' vanished. No changes made."
+            if announce:
+                print(msg)
+            return {"ok": False, "status": "not_found", "message": msg}
+        q_text, a_text = str(text_row[0]), str(text_row[1])
         # Never overwrite an existing record with the same ID
         existing = conn.execute("SELECT id FROM memory WHERE id = ?", (orig_id,)).fetchone()
         if existing is not None:
@@ -2569,6 +2608,8 @@ def restore_quarantined_item(
             verify_row is None
             or int(verify_row[0]) != orig_id
             or str(verify_row[1]) != ts_text
+            or str(verify_row[2]) != q_text
+            or str(verify_row[3]) != a_text
             or str(verify_row[4]) != mem_type
         ):
             raise RuntimeError("Restored row verification failed; rolling back transaction.")

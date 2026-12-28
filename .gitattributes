@@ -1,0 +1,2 @@
+# Protected file is hash-pinned in protected_tests/backup_system_baseline.json; keep LF on every OS.
+backup_system/backup.py text eol=lf

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +15,12 @@ from jarvis.brain import redact
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _inserted_id(cursor: sqlite3.Cursor) -> int:
+    if cursor.lastrowid is None:
+        raise RuntimeError("SQLite did not return an ID for the inserted row.")
+    return cursor.lastrowid
 
 
 @dataclass(slots=True)
@@ -77,10 +85,20 @@ class MemoryStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Generator[sqlite3.Connection, None, None]:
+        """Yield a connection that commits/rolls back AND is always closed.
+
+        ``with sqlite3.connect(...)`` alone only commits; it leaves the file handle open,
+        which keeps the database locked on Windows until garbage collection.
+        """
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            with conn:  # commit / rollback
+                yield conn
+        finally:
+            conn.close()
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
@@ -125,7 +143,7 @@ class MemoryStore:
                 "INSERT INTO notes (content, tag, created_at) VALUES (?, ?, ?)",
                 (cleaned, clean_tag, created_at),
             )
-            note_id = int(cur.lastrowid)
+            note_id = _inserted_id(cur)
         return Note(id=note_id, content=cleaned, tag=clean_tag, created_at=created_at)
 
     def list_notes(self, *, tag: str | None = None, limit: int = 50) -> list[Note]:
@@ -149,13 +167,15 @@ class MemoryStore:
         ]
 
     def search_notes(self, keyword: str, limit: int = 20) -> list[Note]:
-        term = f"%{keyword.strip()}%"
+        # Treat the keyword literally: escape LIKE wildcards using '!' as the escape char.
+        escaped = keyword.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        term = f"%{escaped}%"
         with self._connect() as conn:
             rows = conn.execute(
                 """
                 SELECT id, content, tag, created_at
                 FROM notes
-                WHERE content LIKE ? OR tag LIKE ?
+                WHERE content LIKE ? ESCAPE '!' OR tag LIKE ? ESCAPE '!'
                 ORDER BY id DESC
                 LIMIT ?
                 """,
@@ -191,7 +211,7 @@ class MemoryStore:
                 "INSERT INTO tasks (title, done, priority, created_at) VALUES (?, 0, ?, ?)",
                 (cleaned, clean_priority, created_at),
             )
-            task_id = int(cur.lastrowid)
+            task_id = _inserted_id(cur)
         return Task(
             id=task_id,
             title=cleaned,
@@ -259,7 +279,7 @@ class MemoryStore:
                 "INSERT INTO history (role, content, engine, created_at) VALUES (?, ?, ?, ?)",
                 (role, safe_content, engine, created_at),
             )
-            entry_id = int(cur.lastrowid)
+            entry_id = _inserted_id(cur)
         return HistoryEntry(
             id=entry_id,
             role=role,
