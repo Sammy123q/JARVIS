@@ -14,7 +14,7 @@ import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 from jarvis.memory import MemoryStore
 
@@ -167,6 +167,19 @@ def _read_linux_memory_mb() -> dict[str, float] | None:
         "available_mb": round(avail_kb / 1024, 1),
         "percent_used": round((used_kb / total_kb) * 100, 1),
     }
+
+
+def _read_load_average() -> list[float] | None:
+    getloadavg = cast(
+        Callable[[], tuple[float, ...]] | None,
+        getattr(os, "getloadavg", None),
+    )
+    if not callable(getloadavg):
+        return None
+    try:
+        return [round(value, 2) for value in getloadavg()]
+    except OSError:
+        return None
 
 
 @dataclass(slots=True)
@@ -497,13 +510,6 @@ class ToolRegistry:
 
     def _tool_get_system_status(self) -> dict[str, Any]:
         disk = shutil.disk_usage(self.workspace_dir)
-        load_avg = None
-        if hasattr(os, "getloadavg"):
-            try:
-                load_avg = [round(v, 2) for v in os.getloadavg()]
-            except OSError:
-                load_avg = None
-
         return {
             "ok": True,
             "system": platform.system(),
@@ -511,7 +517,7 @@ class ToolRegistry:
             "machine": platform.machine(),
             "python_version": platform.python_version(),
             "cpu_count": os.cpu_count() or 1,
-            "load_average_1m_5m_15m": load_avg,
+            "load_average_1m_5m_15m": _read_load_average(),
             "memory": _read_linux_memory_mb(),
             "disk": {
                 "total_gb": round(disk.total / (1024**3), 2),
