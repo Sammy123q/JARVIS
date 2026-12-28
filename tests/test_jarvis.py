@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sqlite3
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 import jarvis.brain as brain_module
+import jarvis.tools as tools_module
 from jarvis.ai import JarvisAssistant
 from jarvis.brain import reset_call_counter, reset_problem_run_caps
 from jarvis.cli import main as cli_main
@@ -78,7 +81,23 @@ def test_memory_notes_tasks_and_history(tmp_path: Path) -> None:
     assert store.clear_history() == 2
 
 
+def test_memory_store_closes_connections(tmp_path: Path) -> None:
+    store = MemoryStore(tmp_path / "jarvis.db")
+    with store._connect() as conn:
+        connection = conn
+
+    with pytest.raises(sqlite3.ProgrammingError):
+        connection.execute("SELECT 1")
+
+
 # --- Tool Registry & Workspace Sandbox Tests ---
+
+
+def test_load_average_is_unavailable_without_platform_support(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delattr(os, "getloadavg", raising=False)
+    assert tools_module._read_load_average() is None
 
 
 def test_workspace_tools_and_sandbox(tmp_path: Path) -> None:
